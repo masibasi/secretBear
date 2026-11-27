@@ -4,11 +4,19 @@
 
 ## 배포 (약 5분)
 
-1. **Supabase** → New project → **SQL Editor**에 `supabase/migration.sql` 전체를 붙여넣고 Run.
-2. Supabase → **Connect** (또는 Project Settings → Database) → **Transaction pooler** 연결 문자열 복사
-   (`...pooler.supabase.com:6543/postgres`), `[YOUR-PASSWORD]`를 DB 비밀번호로 바꾸기.
-3. **Vercel** → Add New Project → 이 GitHub 레포 import → Environment Variables에
-   `DATABASE_URL` = 위 연결 문자열 → Deploy.
+DB는 Postgres면 아무거나 됩니다. 테이블은 전부 `secret_bear` 스키마 안에 만들어져서 기존 DB에 같이 써도 다른 테이블과 섞이지 않아요.
+
+**방법 A — Vercel 안에서 무료 Postgres(Neon) 만들기 (추천)**
+1. Vercel → Add New Project → 이 GitHub 레포 import → Deploy (첫 배포는 DB가 없어 동작 안 해도 OK)
+2. 프로젝트 → **Storage** → Create Database → **Neon (Serverless Postgres)** → 무료 플랜 → 이 프로젝트에 Connect
+   → `DATABASE_URL`이 자동으로 들어갑니다.
+3. Storage의 DB → **Open in Neon** → **SQL Editor**에 `supabase/migration.sql` 전체 붙여넣고 Run
+4. Deployments → 최신 배포 **Redeploy**
+
+**방법 B — 이미 있는 Supabase 프로젝트 재사용**
+1. 기존 프로젝트 SQL Editor에서 `supabase/migration.sql` Run (`secret_bear` 스키마만 새로 생김)
+2. Connect → **Transaction pooler** 연결 문자열(포트 6543) 복사, 비밀번호 채우기
+3. Vercel 프로젝트 Environment Variables에 `DATABASE_URL`로 넣고 Deploy
 
 환경변수는 `DATABASE_URL` 하나뿐입니다 (`.env.example` 참고). 서버에서만 사용됩니다.
 

@@ -4,7 +4,11 @@
 
 create extension if not exists pgcrypto;
 
-create table if not exists rooms (
+-- Own schema so this can live inside an existing database/project without touching other tables.
+create schema if not exists secret_bear;
+revoke all on schema secret_bear from public;
+
+create table if not exists secret_bear.rooms (
   id uuid primary key default gen_random_uuid(),
   code text not null unique,
   admin_key_hash text not null,
@@ -14,47 +18,47 @@ create table if not exists rooms (
   revealed_at timestamptz
 );
 
-create table if not exists participants (
+create table if not exists secret_bear.participants (
   id uuid primary key default gen_random_uuid(),
-  room_id uuid not null references rooms(id) on delete cascade,
+  room_id uuid not null references secret_bear.rooms(id) on delete cascade,
   name text not null,
   sort int not null,
   pin_hash text,
   claimed_at timestamptz,
   failed_attempts int not null default 0,
   locked_until timestamptz,
-  recipient_id uuid references participants(id),
+  recipient_id uuid references secret_bear.participants(id),
   kindness_mission text,
   funny_mission text,
   kindness_done boolean not null default false,
   funny_done boolean not null default false,
   gift_done boolean not null default false,
   box_opened boolean not null default false,
-  guess_id uuid references participants(id),
+  guess_id uuid references secret_bear.participants(id),
   unique (room_id, name),
   unique (room_id, recipient_id)
 );
 
-create table if not exists sessions (
+create table if not exists secret_bear.sessions (
   token_hash text primary key,
-  participant_id uuid not null references participants(id) on delete cascade,
+  participant_id uuid not null references secret_bear.participants(id) on delete cascade,
   created_at timestamptz not null default now()
 );
 
 -- One thread per giver→recipient pair. from_giver says which side wrote the message.
-create table if not exists messages (
+create table if not exists secret_bear.messages (
   id bigint generated always as identity primary key,
-  room_id uuid not null references rooms(id) on delete cascade,
-  giver_id uuid not null references participants(id) on delete cascade,
+  room_id uuid not null references secret_bear.rooms(id) on delete cascade,
+  giver_id uuid not null references secret_bear.participants(id) on delete cascade,
   from_giver boolean not null,
   body text not null check (char_length(body) between 1 and 500),
   created_at timestamptz not null default now()
 );
 
-create index if not exists messages_thread_idx on messages (giver_id, id);
-create index if not exists participants_room_idx on participants (room_id, sort);
+create index if not exists messages_thread_idx on secret_bear.messages (giver_id, id);
+create index if not exists participants_room_idx on secret_bear.participants (room_id, sort);
 
-alter table rooms enable row level security;
-alter table participants enable row level security;
-alter table sessions enable row level security;
-alter table messages enable row level security;
+alter table secret_bear.rooms enable row level security;
+alter table secret_bear.participants enable row level security;
+alter table secret_bear.sessions enable row level security;
+alter table secret_bear.messages enable row level security;

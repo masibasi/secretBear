@@ -18,7 +18,7 @@ const cookieName = (code: string) => `sb_${code}`;
 
 export async function getRoom(code: string): Promise<Room> {
   if (!/^[a-z0-9]{6,20}$/.test(code)) throw new GameError("방을 찾을 수 없어요", 404);
-  const [room] = await sql()<Room[]>`select id, code, admin_key_hash, status from rooms where code = ${code}`;
+  const [room] = await sql()<Room[]>`select id, code, admin_key_hash, status from secret_bear.rooms where code = ${code}`;
   if (!room) throw new GameError("방을 찾을 수 없어요", 404);
   return room;
 }
@@ -37,9 +37,9 @@ export async function createRoom(rawNames: unknown) {
   const adminKey = randomToken(24);
   await sql().begin(async (tx) => {
     const [room] = await tx<{ id: string }[]>`
-      insert into rooms (code, admin_key_hash) values (${code}, ${sha256(adminKey)}) returning id`;
+      insert into secret_bear.rooms (code, admin_key_hash) values (${code}, ${sha256(adminKey)}) returning id`;
     for (let i = 0; i < names.length; i++) {
-      await tx`insert into participants (room_id, name, sort) values (${room.id}, ${names[i]}, ${i})`;
+      await tx`insert into secret_bear.participants (room_id, name, sort) values (${room.id}, ${names[i]}, ${i})`;
     }
   });
   return { code, adminKey };
@@ -49,7 +49,7 @@ export async function createRoom(rawNames: unknown) {
 
 async function setSession(code: string, participantId: string) {
   const token = randomToken();
-  await sql()`insert into sessions (token_hash, participant_id) values (${sha256(token)}, ${participantId})`;
+  await sql()`insert into secret_bear.sessions (token_hash, participant_id) values (${sha256(token)}, ${participantId})`;
   (await cookies()).set(cookieName(code), token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
@@ -78,7 +78,7 @@ export async function currentParticipant(room: Room): Promise<Me | null> {
   const [p] = await sql()<Me[]>`
     select p.id, p.name, p.recipient_id, p.kindness_mission, p.funny_mission,
            p.kindness_done, p.funny_done, p.gift_done, p.box_opened, p.guess_id
-    from sessions s join participants p on p.id = s.participant_id
+    from secret_bear.sessions s join secret_bear.participants p on p.id = s.participant_id
     where s.token_hash = ${sha256(token)} and p.room_id = ${room.id}`;
   return p ?? null;
 }
@@ -100,14 +100,14 @@ export async function claimOrLogin(room: Room, participantId: unknown, pinRaw: u
   const pin = validPin(pinRaw);
   const pid = String(participantId ?? "");
   const [p] = await sql()<{ id: string; pin_hash: string | null; failed_attempts: number; locked_until: Date | null }[]>`
-    select id, pin_hash, failed_attempts, locked_until from participants
+    select id, pin_hash, failed_attempts, locked_until from secret_bear.participants
     where id::text = ${pid} and room_id = ${room.id}`;
   if (!p) throw new GameError("참가자를 찾을 수 없어요", 404);
 
   if (!p.pin_hash) {
     // Atomic claim: only succeeds if still unclaimed.
     const rows = await sql()`
-      update participants set pin_hash = ${hashPin(pin)}, claimed_at = now()
+      update secret_bear.participants set pin_hash = ${hashPin(pin)}, claimed_at = now()
       where id = ${p.id} and pin_hash is null returning id`;
     if (rows.length === 0) throw new GameError("이미 다른 사람이 선택한 이름이에요", 409);
     await setSession(room.code, p.id);
@@ -121,14 +121,14 @@ export async function claimOrLogin(room: Room, participantId: unknown, pinRaw: u
   if (!verifyPin(pin, p.pin_hash)) {
     const fails = p.failed_attempts + 1;
     if (fails >= MAX_FAILS) {
-      await sql()`update participants set failed_attempts = 0,
+      await sql()`update secret_bear.participants set failed_attempts = 0,
         locked_until = now() + ${`${LOCK_MINUTES} minutes`}::interval where id = ${p.id}`;
       throw new GameError(`PIN을 ${MAX_FAILS}번 틀려서 ${LOCK_MINUTES}분간 잠겼어요`, 429);
     }
-    await sql()`update participants set failed_attempts = ${fails} where id = ${p.id}`;
+    await sql()`update secret_bear.participants set failed_attempts = ${fails} where id = ${p.id}`;
     throw new GameError(`PIN이 틀렸어요 (${MAX_FAILS - fails}번 남음)`, 401);
   }
-  await sql()`update participants set failed_attempts = 0, locked_until = null where id = ${p.id}`;
+  await sql()`update secret_bear.participants set failed_attempts = 0, locked_until = null where id = ${p.id}`;
   await setSession(room.code, p.id);
   return { claimed: false };
 }
@@ -136,7 +136,7 @@ export async function claimOrLogin(room: Room, participantId: unknown, pinRaw: u
 export async function logout(room: Room) {
   const jar = await cookies();
   const token = jar.get(cookieName(room.code))?.value;
-  if (token) await sql()`delete from sessions where token_hash = ${sha256(token)}`;
+  if (token) await sql()`delete from secret_bear.sessions where token_hash = ${sha256(token)}`;
   jar.delete(cookieName(room.code));
 }
 
@@ -144,7 +144,7 @@ export async function logout(room: Room) {
 
 export async function publicRoster(room: Room) {
   return sql()<{ id: string; name: string; claimed: boolean }[]>`
-    select id, name, (pin_hash is not null) as claimed from participants
+    select id, name, (pin_hash is not null) as claimed from secret_bear.participants
     where room_id = ${room.id} order by sort`;
 }
 
@@ -152,7 +152,7 @@ export async function myState(room: Room, me: Me) {
   const started = room.status !== "lobby";
   let recipientName: string | null = null;
   if (started && me.recipient_id) {
-    const [r] = await sql()<{ name: string }[]>`select name from participants where id = ${me.recipient_id}`;
+    const [r] = await sql()<{ name: string }[]>`select name from secret_bear.participants where id = ${me.recipient_id}`;
     recipientName = r?.name ?? null;
   }
   return {
@@ -175,15 +175,15 @@ export async function updateMe(room: Room, me: Me, body: Record<string, unknown>
   if (room.status === "lobby") throw new GameError("아직 게임이 시작되지 않았어요");
   const action = body.action;
   if (action === "open") {
-    await sql()`update participants set box_opened = true where id = ${me.id}`;
+    await sql()`update secret_bear.participants set box_opened = true where id = ${me.id}`;
     return;
   }
   if (room.status === "revealed") throw new GameError("이미 결과가 공개됐어요");
   if (action === "mission") {
     const done = body.done === true;
-    if (body.key === "kindness") await sql()`update participants set kindness_done = ${done} where id = ${me.id}`;
-    else if (body.key === "funny") await sql()`update participants set funny_done = ${done} where id = ${me.id}`;
-    else if (body.key === "gift") await sql()`update participants set gift_done = ${done} where id = ${me.id}`;
+    if (body.key === "kindness") await sql()`update secret_bear.participants set kindness_done = ${done} where id = ${me.id}`;
+    else if (body.key === "funny") await sql()`update secret_bear.participants set funny_done = ${done} where id = ${me.id}`;
+    else if (body.key === "gift") await sql()`update secret_bear.participants set gift_done = ${done} where id = ${me.id}`;
     else throw new GameError("알 수 없는 미션이에요");
     return;
   }
@@ -191,10 +191,10 @@ export async function updateMe(room: Room, me: Me, body: Record<string, unknown>
     const gid = body.guessId == null ? null : String(body.guessId);
     if (gid === me.id) throw new GameError("자기 자신은 고를 수 없어요");
     if (gid) {
-      const [ok] = await sql()`select 1 from participants where id::text = ${gid} and room_id = ${room.id}`;
+      const [ok] = await sql()`select 1 from secret_bear.participants where id::text = ${gid} and room_id = ${room.id}`;
       if (!ok) throw new GameError("참가자를 찾을 수 없어요");
     }
-    await sql()`update participants set guess_id = ${gid} where id = ${me.id}`;
+    await sql()`update secret_bear.participants set guess_id = ${gid} where id = ${me.id}`;
     return;
   }
   throw new GameError("알 수 없는 요청이에요");
@@ -207,7 +207,7 @@ async function threadGiver(room: Room, me: Me, thread: unknown): Promise<{ giver
   if (room.status === "lobby") throw new GameError("아직 게임이 시작되지 않았어요");
   if (thread === "giving") return { giverId: me.id, iAmGiver: true };
   if (thread === "receiving") {
-    const [g] = await sql()<{ id: string }[]>`select id from participants where recipient_id = ${me.id}`;
+    const [g] = await sql()<{ id: string }[]>`select id from secret_bear.participants where recipient_id = ${me.id}`;
     if (!g) throw new GameError("마니또를 찾을 수 없어요");
     return { giverId: g.id, iAmGiver: false };
   }
@@ -218,7 +218,7 @@ export async function listMessages(room: Room, me: Me, thread: unknown, afterRaw
   const { giverId, iAmGiver } = await threadGiver(room, me, thread);
   const after = Number.isFinite(Number(afterRaw)) ? Number(afterRaw) : 0;
   const rows = await sql()<{ id: string; from_giver: boolean; body: string; created_at: Date }[]>`
-    select id, from_giver, body, created_at from messages
+    select id, from_giver, body, created_at from secret_bear.messages
     where giver_id = ${giverId} and id > ${after} order by id limit 200`;
   // Only id, text, time and "mine" — never any participant identifier.
   return rows.map((m) => ({
@@ -234,7 +234,7 @@ export async function sendMessage(room: Room, me: Me, thread: unknown, bodyRaw: 
   if (!body) throw new GameError("메시지를 입력해주세요");
   if (body.length > 500) throw new GameError("메시지는 500자 이하로 적어주세요");
   const { giverId, iAmGiver } = await threadGiver(room, me, thread);
-  await sql()`insert into messages (room_id, giver_id, from_giver, body)
+  await sql()`insert into secret_bear.messages (room_id, giver_id, from_giver, body)
     values (${room.id}, ${giverId}, ${iAmGiver}, ${body})`;
 }
 
@@ -252,22 +252,22 @@ export async function adminView(room: Room) {
 export async function startGame(room: Room) {
   await sql().begin(async (tx) => {
     // Lock the room row; only a lobby room can be started → assignments are generated exactly once.
-    const [r] = await tx<{ status: string }[]>`select status from rooms where id = ${room.id} for update`;
+    const [r] = await tx<{ status: string }[]>`select status from secret_bear.rooms where id = ${room.id} for update`;
     if (r.status !== "lobby") throw new GameError("이미 시작된 게임이에요", 409);
-    const people = await tx<{ id: string }[]>`select id from participants where room_id = ${room.id}`;
+    const people = await tx<{ id: string }[]>`select id from secret_bear.participants where room_id = ${room.id}`;
     const order = shuffle(people.map((p) => p.id));
     const kind = shuffle(KINDNESS_MISSIONS);
     const fun = shuffle(FUNNY_MISSIONS);
     for (let i = 0; i < order.length; i++) {
-      await tx`update participants set recipient_id = ${order[(i + 1) % order.length]},
+      await tx`update secret_bear.participants set recipient_id = ${order[(i + 1) % order.length]},
         kindness_mission = ${kind[i]}, funny_mission = ${fun[i]} where id = ${order[i]}`;
     }
-    await tx`update rooms set status = 'started', started_at = now() where id = ${room.id}`;
+    await tx`update secret_bear.rooms set status = 'started', started_at = now() where id = ${room.id}`;
   });
 }
 
 export async function revealGame(room: Room) {
-  const rows = await sql()`update rooms set status = 'revealed', revealed_at = now()
+  const rows = await sql()`update secret_bear.rooms set status = 'revealed', revealed_at = now()
     where id = ${room.id} and status = 'started' returning id`;
   if (rows.length === 0) throw new GameError("시작된 게임만 공개할 수 있어요", 409);
 }
@@ -275,10 +275,10 @@ export async function revealGame(room: Room) {
 export async function resetPin(room: Room, participantId: unknown) {
   const pid = String(participantId ?? "");
   const rows = await sql()<{ id: string }[]>`
-    update participants set pin_hash = null, claimed_at = null, failed_attempts = 0, locked_until = null
+    update secret_bear.participants set pin_hash = null, claimed_at = null, failed_attempts = 0, locked_until = null
     where id::text = ${pid} and room_id = ${room.id} returning id`;
   if (rows.length === 0) throw new GameError("참가자를 찾을 수 없어요", 404);
-  await sql()`delete from sessions where participant_id = ${rows[0].id}`;
+  await sql()`delete from secret_bear.sessions where participant_id = ${rows[0].id}`;
 }
 
 // ---------- Reveal ----------
@@ -288,7 +288,7 @@ export async function revealResults(room: Room) {
   const people = await sql()<
     (Me & { sort: number })[]
   >`select id, name, sort, recipient_id, kindness_mission, funny_mission, kindness_done, funny_done,
-       gift_done, box_opened, guess_id from participants where room_id = ${room.id} order by sort`;
+       gift_done, box_opened, guess_id from secret_bear.participants where room_id = ${room.id} order by sort`;
   const byId = new Map(people.map((p) => [p.id, p]));
   return people.map((p) => {
     const giver = people.find((g) => g.recipient_id === p.id);
