@@ -1,6 +1,6 @@
 # Secret Bear 🐻
 
-빅베어 땡스기빙 여행(2026.11.27–28)을 위한 비밀 마니또 웹앱. Next.js + TypeScript + Tailwind, Supabase Postgres, Vercel.
+빅베어 땡스기빙 여행(2026.11.27–28)을 위한 비밀 마니또 웹앱. Next.js + TypeScript + Tailwind, Postgres (Neon 또는 Supabase), Vercel.
 
 ## 배포 (약 5분)
 
