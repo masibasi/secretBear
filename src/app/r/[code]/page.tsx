@@ -230,7 +230,12 @@ function GiftBox({ code, me, onDone }: { code: string; me: MeState; onDone: () =
           )}
         </div>
         {!open ? (
-          <p className="text-bark">상자를 눌러서 열어보세요 👆</p>
+          <>
+            <p className="text-bark">상자를 눌러서 열어보세요 👆</p>
+            <button className="btn btn-red w-full" onClick={tap}>
+              🎁 선물 상자 열기
+            </button>
+          </>
         ) : (
           <div className="space-y-4 pop" style={{ animationDelay: ".5s" }}>
             <p className="text-bark">내가 몰래 챙겨줄 친구는...</p>

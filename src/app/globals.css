@@ -74,5 +74,6 @@ body {
 @keyframes confetti { to { transform: translateY(110dvh) rotate(720deg); opacity: .8 } }
 
 @media (prefers-reduced-motion: reduce) {
-  .snowflake, .gift.idle, .confetti { animation: none; display: none; }
+  .snowflake, .confetti { display: none; }
+  .gift.idle, .pop, .fade-up { animation: none; }
 }
